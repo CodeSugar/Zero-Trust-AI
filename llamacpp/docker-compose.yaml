@@ -1,0 +1,110 @@
+# =============================================================================
+# llama.cpp server on AMD R9700 (gfx1201) — ROCm/HIP backend, inside Docker,
+# inside WSL2.
+#
+# KEY POINT: GPU passthrough in WSL2 is NOT the native-Linux recipe.
+# There is no /dev/kfd and no /dev/dri inside WSL. The GPU is reached through
+# /dev/dxg plus the WSL DirectX shim (libdxcore.so) and AMD's ROCm-on-DXG
+# bridge (librocdxg.so). Do not add --device=/dev/kfd here; it does not exist.
+#
+# HOST PREREQUISITES (in this order):
+#   1. Windows: AMD Adrenalin "for WSL2" driver (26.1.1+).
+#   2. WSL2 distro: Ubuntu 24.04, ROCm 7.2.1 installed per AMD's "ROCm on
+#      Radeon — WSL" guide. Verify with `rocminfo` showing gfx1201.
+#   3. Confirm these exist on the WSL host (paths mounted below):
+#        /usr/lib/wsl/lib/libdxcore.so
+#        /opt/rocm/lib/librocdxg.so          (build from ROCm/librocdxg if absent)
+#        /opt/rocm/share/rocdxg/dids.conf
+# =============================================================================
+
+services:
+  llama-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Keep in sync with your WSL host's ROCm version.
+        ROCM_IMAGE: rocm/dev-ubuntu-24.04:7.2-complete
+        GPU_TARGETS: gfx1201
+    image: llama-cpp-rocm-gfx1201:local
+    container_name: llama-server
+    restart: unless-stopped
+
+    # --- WSL2 AMD GPU passthrough --------------------------------------------
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      # WSL DirectX core shim, provided by the Windows AMD driver:
+      - /usr/lib/wsl/lib/libdxcore.so:/usr/lib/libdxcore.so:ro
+      # ROCm-on-DXG bridge + device-id map, from the WSL host's ROCm install:
+      - /opt/rocm/lib/librocdxg.so:/usr/lib/librocdxg.so:ro
+      - /opt/rocm/share/rocdxg/dids.conf:/usr/share/rocdxg/dids.conf:ro
+      # Your GGUF models (drop files in ./models on the host):
+      - ./models:/models
+    group_add:
+      - video
+    cap_add:
+      - SYS_PTRACE
+    security_opt:
+      - seccomp:unconfined
+    ipc: host
+    shm_size: "8gb"
+    # -------------------------------------------------------------------------
+
+    environment:
+      # Required for ROCm < 7.13 to route HSA through the DXG bridge under WSL.
+      # (Becomes unnecessary on the 7.13+ ROCk release.)
+      HSA_ENABLE_DXG_DETECTION: "1"
+      # Limits HIP hardware queues. Helps with the RDNA4 HIP non-idle behavior
+      # described below; set to "1" if you see the GPU pinned after load.
+      GPU_MAX_HW_QUEUES: "1"
+      # Leave HSA_OVERRIDE_GFX_VERSION UNSET: the image is built natively for
+      # gfx1201, so overriding to another arch would only cause kernel misses.
+      #
+      # Caches -hf model pulls under the already-mounted ./models volume
+      # instead of re-downloading on every container start.
+      LLAMA_CACHE: /models
+
+    ports:
+      - "8080:8080"
+
+    # Model card's recommended invocation is `llama-cli -hf ... --spec-type
+    # draft-mtp ...`; adapted here to llama-server (this image's ENTRYPOINT)
+    # so it runs as a persistent HTTP service for Caddy/scripts to reach.
+    # Verify --spec-type/--spec-draft-n-max are supported by this llama.cpp
+    # build's server binary — they may lag behind the CLI.
+    #   -ngl 99   offload all layers to the GPU (32 GB VRAM fits a lot)
+    #   -fa on    flash attention (uses rocWMMA path compiled in the image)
+    #   -c 8192   context length — raise as VRAM allows
+    # LLAMA_TEMP defaults to 1.0 (general use); scripts/start-llamacpp.sh sets
+    # it to 0.6 for precise coding tasks.
+    command: >
+      -hf unsloth/Qwen3.6-27B-MTP-GGUF:UD-Q4_K_XL
+      -ngl 99
+      -fa on
+      -c 8192
+      --temp ${LLAMA_TEMP:-1.0}
+      --top-p 0.95
+      --top-k 20
+      --min-p 0.00
+      --spec-type draft-mtp
+      --spec-draft-n-max 2
+      --host 0.0.0.0
+      --port 8080
+
+    networks:
+      - default
+      # Shared with the root docker-compose.yml so Caddy/ai-agent can reach
+      # this container by name (llama-server) without giving it a route out.
+      - zero-trust-no-internet
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+
+networks:
+  zero-trust-no-internet:
+    external: true

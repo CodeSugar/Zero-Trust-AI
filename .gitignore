@@ -1,0 +1,3 @@
+# Large model checkpoints — never commit these
+llamacpp/models/
+*.gguf

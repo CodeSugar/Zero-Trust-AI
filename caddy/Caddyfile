@@ -1,0 +1,3 @@
+llm.local {
+	reverse_proxy llama-server:8080
+}
