@@ -82,7 +82,7 @@ services:
       -hf unsloth/Qwen3.6-27B-MTP-GGUF:UD-Q4_K_XL
       -ngl 99
       -fa on
-      -c 8192
+      -c 131072
       --temp ${LLAMA_TEMP:-1.0}
       --top-p 0.95
       --top-k 20

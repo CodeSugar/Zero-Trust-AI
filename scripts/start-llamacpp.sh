@@ -11,4 +11,7 @@ if [[ "${1:-}" == "coding" ]]; then
   export LLAMA_TEMP=0.6
 fi
 
-docker compose -f llamacpp/docker-compose.yaml up -d
+# Restart the same named container (llama-server) instead of creating a new one.
+# If the container does not exist yet, fall back to up -d to create it.
+docker compose -f llamacpp/docker-compose.yaml restart \
+  || docker compose -f llamacpp/docker-compose.yaml up -d
