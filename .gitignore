@@ -1,3 +1,9 @@
 # Large model checkpoints — never commit these
 llamacpp/models/
 *.gguf
+
+# Local llama-server tuning overrides (copy from llamacpp/.env.example)
+llamacpp/.env
+
+# Qwen Code worktrees (isolated feature branches)
+.qwen/worktrees/

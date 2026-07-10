@@ -18,6 +18,12 @@ RUN npm install -g \
 WORKDIR /workspace
 RUN chown node:node /workspace
 
+# Show the LLM route on every interactive shell. Lives in /etc/bash.bashrc
+# (not ~/.bashrc) because /home/node is shadowed by the ~/ai-agent/home bind
+# mount at runtime.
+RUN printf '\necho "LLM endpoint: http://llm.local:8080  (llama.cpp server, OpenAI-compatible API at /v1)"\n' \
+        >> /etc/bash.bashrc
+
 USER node
 
 CMD ["bash"]

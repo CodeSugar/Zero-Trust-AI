@@ -6,47 +6,28 @@ services:
     container_name: ai-agent
     restart: unless-stopped
     volumes:
-      - ./:/workspace
+      # Container home (~/ = /home/node): persists agent configs/credentials
+      # (.claude, .qwen, shell history, ...) outside the git repo.
+      # scripts/start.sh and scripts/terminal.sh create these host dirs first —
+      # if docker creates them on demand they end up owned by root.
+      - ${HOME}/ai-agent/home:/home/node
+      # Primary workspace for the agents to work in.
+      - ${HOME}/ai-agent/workspace:/workspace
+      # This repo itself, kept available as a secondary workspace.
+      - ./:/workspace2
     working_dir: /workspace
     tty: true
     stdin_open: true
     networks:
       - no-internet
 
-  # Reverse proxy to the internet. Dual-homed: joins `no-internet` (with the
-  # `llm.local` alias, so the ai-agent container can resolve that hostname)
-  # to reach the llama-server container directly, and `internet` to
-  # accept/forward external traffic.
-  caddy:
-    image: caddy:2-alpine
-    container_name: caddy
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    networks:
-      no-internet:
-        aliases:
-          - llm.local
-      internet:
-
 networks:
   # Isolated network, no outbound internet access — the ai-agent container
   # only lives here. Declared `external` because llama-server (a separate
-  # `docker compose` project under llamacpp/) also joins it so Caddy can
-  # reach it by name; scripts/start.sh and scripts/start-llamacpp.sh both
-  # create it on first run if it doesn't exist yet.
+  # `docker compose` project under llamacpp/) also joins it (with the
+  # `llm.local` alias) so ai-agent can reach it by name; scripts/start.sh,
+  # scripts/terminal.sh and scripts/start-llamacpp.sh all create it on first
+  # run if it doesn't exist yet.
   no-internet:
     external: true
     name: zero-trust-no-internet
-  # Normal bridge network with internet access — only caddy joins this one.
-  internet:
-    driver: bridge
-
-volumes:
-  caddy_data:
-  caddy_config:
